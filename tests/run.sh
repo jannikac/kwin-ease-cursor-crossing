@@ -43,14 +43,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-log "starting sandboxed KWin (two virtual outputs, plugin from $BUILD_DIR)"
+log "starting sandboxed KWin (three virtual outputs, plugin from $BUILD_DIR)"
 XDG_CONFIG_HOME="$SANDBOX/config" XDG_CACHE_HOME="$SANDBOX/cache" XDG_DATA_HOME="$SANDBOX/data" \
 QT_PLUGIN_PATH=$PWD/$BUILD_DIR/bin \
 QT_FORCE_STDERR_LOGGING=1 \
 QT_LOGGING_RULES="kwin_easecursorcrossing.debug=true" \
 KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 \
 WAYLAND_DISPLAY= DISPLAY= \
-kwin_wayland --virtual --width 1280 --height 720 --output-count 2 \
+kwin_wayland --virtual --width 1280 --height 720 --output-count 3 \
     --socket "$SOCKET" --no-lockscreen >"$KWIN_LOG" 2>&1 &
 KWIN_PID=$!
 
@@ -70,15 +70,17 @@ if ! wait_for_log "config loaded, active: true"; then
     exit 1
 fi
 
-log "arranging outputs: Virtual-1 offset to 1280,300 (deadzone on top part of shared edge)"
-WAYLAND_DISPLAY=$SOCKET kscreen-doctor output.Virtual-1.position.1280,300 >/dev/null 2>&1
+log "arranging outputs: Virtual-1 offset to 1280,300 (deadzone on top part of shared edge), Virtual-2 scaled below Virtual-0"
+WAYLAND_DISPLAY=$SOCKET kscreen-doctor output.Virtual-1.position.1280,300 \
+    output.Virtual-2.scale.2 output.Virtual-2.position.400,720 >/dev/null 2>&1
 sleep 1
 
 easings() { grep -c "easing cursor across deadzone" "$KWIN_LOG" || true; }
 inject() { WAYLAND_DISPLAY=$SOCKET "$GEN/fakeinput" "$@"; }
 
-# layout: Virtual-0 at 0,0 1280x720; Virtual-1 at 1280,300 1280x720.
-# deadzone: right edge of Virtual-0 for y < 300.
+# layout: Virtual-0 at 0,0 1280x720; Virtual-1 at 1280,300 1280x720;
+# Virtual-2 at 400,720 640x360 (scale 2), below Virtual-0 and clear of Virtual-1.
+# deadzones: right edge of Virtual-0 for y < 300; left edge of Virtual-1 for y > 720.
 
 log "scenario 1: push right through deadzone (y=150) -> expect warp clamped to (1282,302)"
 inject abs 1270 150 rel 5 0 30 sleep 200
@@ -97,6 +99,13 @@ before=$(easings)
 inject abs 10 360 rel -5 0 30 sleep 200
 after=$(easings)
 check "edge with nothing beyond does not trigger a warp" "$((after != before))"
+
+log "scenario 3b: push left from Virtual-1 at y=900 -> expect warp to Virtual-2 (spans y=900, 240px away)"
+log "             rather than the bottom row of the adjacent Virtual-0 (ends at y=720)"
+inject abs 1290 900 rel -5 0 30 sleep 200
+s3b_warp=1
+wait_for_log 'to QPointF(1038,900) on "Virtual-2"' 5 && s3b_warp=0
+check "deadzone push prefers the output spanning the cursor over a closer one that does not" "$s3b_warp"
 
 log "scenario 4: disable via config notify -> expect live reload and NO easing in deadzone"
 XDG_CONFIG_HOME="$SANDBOX/config" kwriteconfig6 --file kwinrc \

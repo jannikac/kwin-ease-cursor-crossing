@@ -153,8 +153,13 @@ bool EaseCursorCrossingFilter::tryEase(const QPointF &pos, const QPointF &outwar
 {
     const bool horizontal = outwardDir.x() != 0;
 
-    // nearest output on the far side of the pinned edge
+    // nearest output on the far side of the pinned edge. Outputs that span the
+    // cursor's position along the edge win over closer ones that don't: with a
+    // tall screen beside a stack of two, the lower half of the tall screen must
+    // lead to the lower screen of the stack even when it sits further away,
+    // rather than to the closer upper screen's bottom row
     decltype(workspace()->outputAt({})) best = nullptr;
+    bool bestSpans = false;
     qreal bestPerpGap = 0.0;
     qreal bestParDist = 0.0;
     const auto outputs = workspace()->outputs();
@@ -172,8 +177,13 @@ bool EaseCursorCrossingFilter::tryEase(const QPointF &pos, const QPointF &outwar
         const qreal parDist = horizontal
             ? distanceToInterval(pos.y(), g.top(), g.bottom())
             : distanceToInterval(pos.x(), g.left(), g.right());
-        if (!best || perpGap < bestPerpGap - 0.5 || (perpGap < bestPerpGap + 0.5 && parDist < bestParDist)) {
+        const bool spans = parDist == 0.0;
+        const bool better = spans != bestSpans
+            ? spans
+            : perpGap < bestPerpGap - 0.5 || (perpGap < bestPerpGap + 0.5 && parDist < bestParDist);
+        if (!best || better) {
             best = candidate;
+            bestSpans = spans;
             bestPerpGap = perpGap;
             bestParDist = parDist;
         }
